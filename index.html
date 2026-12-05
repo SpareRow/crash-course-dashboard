@@ -154,6 +154,7 @@ footer li { margin-bottom: 4px; }
     <div class="seg" role="group" aria-label="Retailer">
       <button type="button" data-layer="indigo" aria-pressed="true">Indigo · copies on hand</button>
       <button type="button" data-layer="bn" aria-pressed="false">Barnes &amp; Noble · in stock</button>
+      <button type="button" data-layer="bnSellouts" aria-pressed="false">B&amp;N · sold out at least once</button>
     </div>
     <div id="map" role="img" aria-label="Map of stores carrying Crash Course"></div>
     <div class="legend" id="mapLegend"></div>
@@ -171,6 +172,12 @@ footer li { margin-bottom: 4px; }
       <div class="bars scroll" id="stateBars"></div>
     </div>
   </div>
+
+  <section>
+    <h2 class="section">Week by week</h2>
+    <p class="cap">Sunday to Saturday, the same weeks BookScan reports. Each column adds up the day-to-day changes in that week.</p>
+    <div class="card"><div class="tbl-wrap"><table id="weekTbl"></table></div></div>
+  </section>
 
   <section>
     <h2 class="section">Trends</h2>
@@ -194,14 +201,14 @@ footer li { margin-bottom: 4px; }
     </div>
     <div class="grid2">
       <div class="card">
-        <h2>Amazon</h2>
-        <p class="cap">Best Sellers Rank (lower is better). Ratings are shared across formats.</p>
-        <div class="tbl-wrap"><table id="amazonTbl"></table></div>
+        <h2>Libraries (OverDrive / Libby)</h2>
+        <p class="cap">Copies owned and holds, ebook and audiobook; most holds per copy first</p>
+        <div class="tbl-wrap tall"><table id="libTbl"></table></div>
       </div>
       <div class="card">
-        <h2>Libraries (OverDrive / Libby)</h2>
-        <p class="cap">Copies owned and holds, ebook and audiobook</p>
-        <div class="tbl-wrap tall"><table id="libTbl"></table></div>
+        <h2>Library purchases</h2>
+        <p class="cap">Days a system's copies rose above anything it held before</p>
+        <div class="tbl-wrap tall"><table id="purchaseTbl"></table></div>
       </div>
     </div>
     <div class="grid2">
@@ -217,6 +224,13 @@ footer li { margin-bottom: 4px; }
         <div class="tbl-wrap"><table id="listTbl"></table></div>
       </div>
     </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Amazon</h2>
+        <p class="cap">Best Sellers Rank (lower is better), from the last day Amazon didn't block collection</p>
+        <div class="tbl-wrap"><table id="amazonTbl"></table></div>
+      </div>
+    </div>
   </section>
 
   <footer>
@@ -227,6 +241,7 @@ footer li { margin-bottom: 4px; }
       <li><b>Indigo warehouse &amp; online</b> is stock at locations that aren't stores (distribution centres, online fulfilment, plus a few stores not yet identified). It leaves out one unidentified location that has shown exactly 2,000 copies every day and may be a placeholder.</li>
       <li><b>Barnes &amp; Noble</b> only shows whether a store has the book, not how many copies.</li>
       <li><b>B&amp;N sell-outs</b> count a store going from in stock to out between two daily snapshots, starting Nov 1. A store that sold out and restocked within a day isn't counted, and a store's last copy being returned looks the same as a sale.</li>
+      <li><b>Libraries</b>: 14 systems from Nov 1, 58 from Dec 5. Changes in holds compare only systems tracked on both days. A purchase is a system's copies rising above its previous high, so it misses a library replacing expired licences.</li>
       <li>Collected once a day from public retailer pages. <span id="generated"></span></li>
     </ul>
   </footer>
@@ -289,6 +304,7 @@ function render() {
   renderProvinces();
   renderStates();
   renderTrends();
+  renderWeeks();
   renderSellouts();
   renderTables();
 }
@@ -300,6 +316,11 @@ function renderTiles(cur, prev) {
   const copies = (cur.library_us_copies || 0) + (cur.library_ca_copies || 0);
   // Like-for-like: compare only systems tracked on both days
   const prevHolds = prev && cur.library_holds_change != null ? holds - cur.library_holds_change : null;
+  const ratio = (h, c) => c ? Math.round(10 * h / c) / 10 : null;
+  const perCopy = ratio(holds, copies);
+  // A ratio across a different set of systems isn't comparable, so no change on days the sample grew
+  const prevPerCopy = prev && prev.library_systems === cur.library_systems
+    ? ratio((prev.library_us_holds || 0) + (prev.library_ca_holds || 0), (prev.library_us_copies || 0) + (prev.library_ca_copies || 0)) : null;
   const tiles = [
     { label: "Copies on Indigo shelves", value: fmt(cur.indigo_store_copies), key: "indigo_store_copies", dir: 0,
       detail: `at ${fmt(cur.indigo_stores_in_stock)} of ${fmt(cur.indigo_stores_named)} stores` },
@@ -308,8 +329,8 @@ function renderTiles(cur, prev) {
     { label: "B&N stores in stock", value: fmt(cur.bn_stores_in_stock), key: "bn_stores_in_stock", dir: 0,
       detail: `${cur.bn_pct_in_stock == null ? "—" : cur.bn_pct_in_stock + "%"} of ${fmt(cur.bn_stores_checked)} stores`,
       breakdown: cur.bn_sold_out == null ? null : `${fmt(cur.bn_restocked)} restocked · ${fmt(cur.bn_sold_out)} sold out` },
-    { label: "Amazon.com Kindle rank", value: cur.amazon_com_kindle_rank ? "#" + fmt(cur.amazon_com_kindle_rank) : "—", key: "amazon_com_kindle_rank", dir: -1,
-      detail: `paperback #${fmt(cur.amazon_com_paperback_rank)} · Audible #${fmt(cur.amazon_com_audible_rank)}` },
+    { label: "Holds per library copy", value: perCopy == null ? "—" : perCopy.toFixed(1), raw: perCopy, prevRaw: prevPerCopy, dir: 0,
+      detail: `US ${ratio(cur.library_us_holds, cur.library_us_copies)?.toFixed(1) ?? "—"} · Canada ${ratio(cur.library_ca_holds, cur.library_ca_copies)?.toFixed(1) ?? "—"}` },
     { label: "Goodreads want to read", value: fmt(cur.goodreads_want_to_read), key: "goodreads_want_to_read", dir: 1,
       detail: `${fmt(cur.goodreads_rating_count)} ratings · ★ ${cur.goodreads_avg_rating ?? "—"}` },
     { label: "Library holds", value: fmt(holds), raw: holds, prevRaw: prevHolds, dir: 1,
@@ -389,6 +410,27 @@ function renderMapLayers(fit) {
     legend.append(
       el("span", {}, el("span", { class: "key", style: `background:${s1}` }), "In stock (larger = more copies)"),
       el("span", {}, el("span", { class: "key", style: `background:${surface};border:2px solid ${out}` }), "No copies"));
+  } else if (activeLayer === "bnSellouts") {
+    // Stores that sold out drawn last, frequent ones on top
+    const stores = DATA.bn_stores.filter(s => s.lat != null).sort((a, b) => a.sellouts - b.sellouts);
+    const s2 = css("--s2");
+    for (const s of stores) {
+      const n = s.sellouts;
+      const m = L.circleMarker([s.lat, s.lon], n
+        ? { radius: 4 + 2 * n, color: surface, weight: 1.5, fillColor: s2, fillOpacity: 0.9 }
+        : { radius: 3, color: out, weight: 1, fillColor: surface, fillOpacity: 1 });
+      m.bindTooltip(tipContent(n ? `Sold out ${n} ${n === 1 ? "time" : "times"}` : "Hasn't sold out",
+        [`B&N ${s.name}`, `${s.city}, ${s.state}`]
+          .concat(n ? [`Last sold out ${shortDate(s.last_sellout)}`] : [])
+          .concat([s.available === 1 ? "In stock now" : "Out of stock now"])),
+        { direction: "top", offset: [0, -6] });
+      markers.push(m);
+    }
+    const count = stores.filter(s => s.sellouts).length;
+    cap.textContent = `${count} Barnes & Noble stores have gone from in stock to out at least once since Nov 1. Larger dots sold out more often.`;
+    legend.append(
+      el("span", {}, el("span", { class: "key", style: `background:${s2}` }), "Sold out at least once (larger = more often)"),
+      el("span", {}, el("span", { class: "key", style: `background:${surface};border:1px solid ${out}` }), "Hasn't sold out, or never stocked"));
   } else {
     // Out-of-stock stores drawn last so they aren't buried in dense metros
     const stores = DATA.bn_stores.filter(s => s.lat != null).sort((a, b) => b.available - a.available);
@@ -448,6 +490,39 @@ function renderStates() {
         el("div", { class: "val" }, `${pct}%`, " ", el("small", {}, `· ${p.inStock}/${p.n}`))));
   }
 }
+/* ── Weekly summary ───────────────────────────────────────────── */
+function renderWeeks() {
+  const h = DATA.history;
+  // Each metric as a per-day change; cumulative counts become the change since the previous day with data
+  const diff = k => { let last = null; return h.map(r => { const v = r[k] == null || last == null ? null : r[k] - last; if (r[k] != null) last = r[k]; return v; }); };
+  const cols = [
+    ["Indigo copies out", h.map(r => r.indigo_shelf_drawdown)],
+    ["Indigo restocked", h.map(r => r.indigo_restocked)],
+    ["B&N sell-outs", h.map(r => r.bn_sold_out)],
+    ["B&N restocks", h.map(r => r.bn_restocked)],
+    ["New want to read", diff("goodreads_want_to_read")],
+    ["New ratings", diff("goodreads_rating_count")],
+    ["Library holds", h.map(r => r.library_holds_change)],
+  ];
+  const weeks = new Map();
+  h.forEach((r, i) => {
+    const d = new Date(r.date + "T12:00:00");
+    const start = new Date(d.getTime() - d.getDay() * DAY).toISOString().slice(0, 10);
+    const w = weeks.get(start) || { start, days: 0, sums: cols.map(() => null) };
+    w.days += 1;
+    cols.forEach(([, v], j) => { if (v[i] != null) w.sums[j] = (w.sums[j] || 0) + v[i]; });
+    weeks.set(start, w);
+  });
+  const signed = v => v == null ? "—" : v > 0 ? "+" + fmt(v) : v < 0 ? "−" + fmt(-v) : "0";
+  const last = h[h.length - 1]?.date;
+  const rows = [...weeks.values()].reverse().map(w => {
+    const end = new Date(Date.parse(w.start + "T12:00:00") + 6 * DAY).toISOString().slice(0, 10);
+    const label = `${shortDate(w.start)} – ${shortDate(end)}` + (end > last ? " (to date)" : "");
+    return [label, fmt(w.days), ...w.sums.map((v, j) => j === cols.length - 1 ? signed(v) : fmt(v))];
+  });
+  table("weekTbl", [["Week"], ["Days", 1], ...cols.map(([name]) => [name, 1])], rows);
+}
+
 function renderSellouts() {
   const { stores, no_sellouts, never_stocked } = DATA.bn_sellouts;
   document.getElementById("selloutCap").textContent =
@@ -481,7 +556,7 @@ function niceTicks(lo, hi, count = 4) {
   const step0 = span / count, mag = Math.pow(10, Math.floor(Math.log10(step0)));
   const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= step0);
   const ticks = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) ticks.push(Math.round(v * 1e6) / 1e6);
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) ticks.push(Math.round(v * 1e6) / 1e6 || 0);  // || 0 turns -0 into 0
   return ticks;
 }
 const compact = v => Math.abs(v) >= 10000 ? (v / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "K" : fmt(v);
@@ -571,6 +646,18 @@ function lineChart(container, { title, caption, dates, series, extra = null, inv
   hit.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
 }
 
+// Change from the previous day with data, spread evenly across any days missed in between
+const DAY = 864e5;
+function perDay(h, k) {
+  let last = null;
+  return h.map(r => {
+    if (r[k] == null) return null;
+    const out = last ? Math.round((r[k] - last[k]) / ((Date.parse(r.date) - Date.parse(last.date)) / DAY)) : null;
+    last = r;
+    return out;
+  });
+}
+
 // Name the days the library sample grew, so a step in the line isn't read as demand
 function libraryCaption(h) {
   const steps = h.map((r, i) => i && r.library_systems > h[i - 1].library_systems
@@ -600,10 +687,12 @@ function renderTrends() {
     { title: "B&N stores in stock", caption: "Stores showing in stock (hover for share of stores checked)",
       series: [{ name: "In stock", color: "--s1", values: col("bn_stores_in_stock") }],
       extra: i => h[i].bn_pct_in_stock == null ? null : `${h[i].bn_pct_in_stock}% of ${fmt(h[i].bn_stores_checked)} stores` },
-    { title: "Goodreads want to read", caption: "Readers shelving the book",
-      series: [{ name: "Want to read", color: "--s1", values: col("goodreads_want_to_read") }] },
-    { title: "Goodreads ratings", caption: "Total ratings",
-      series: [{ name: "Ratings", color: "--s1", values: col("goodreads_rating_count") }] },
+    { title: "New Goodreads shelvings per day", caption: "Readers adding it to want to read (averaged over any missed days)",
+      series: [{ name: "Added", color: "--s1", values: perDay(h, "goodreads_want_to_read") }],
+      extra: i => `${fmt(h[i].goodreads_want_to_read)} total` },
+    { title: "New Goodreads ratings per day", caption: "Ratings added (averaged over any missed days)",
+      series: [{ name: "Ratings", color: "--s1", values: perDay(h, "goodreads_rating_count") }],
+      extra: i => `${fmt(h[i].goodreads_rating_count)} total` },
     { title: "Library holds", caption: libraryCaption(h),
       series: [{ name: "US", color: "--s1", values: col("library_us_holds") },
                { name: "Canada", color: "--s2", values: col("library_ca_holds") }],
@@ -641,10 +730,24 @@ function renderTables() {
     }));
 
   const pair = (c, h) => `${fmt(c)} / ${fmt(h)}`;
-  table("libTbl", [["Library", 0, 1], ["Ebook copies / holds", 1], ["Audio copies / holds", 1]],
-    DATA.libraries.slice().sort((a, b) => ((b.ebook_holds_count || 0) + (b.audiobook_holds_count || 0)) - ((a.ebook_holds_count || 0) + (a.audiobook_holds_count || 0)))
-      .map(l => [`${l.name} (${l.country})`, pair(l.ebook_owned_copies, l.ebook_holds_count),
-                 pair(l.audiobook_owned_copies, l.audiobook_holds_count)]));
+  const libHolds = l => (l.ebook_holds_count || 0) + (l.audiobook_holds_count || 0);
+  const libPerCopy = l => {
+    const c = (l.ebook_owned_copies || 0) + (l.audiobook_owned_copies || 0);
+    return c ? libHolds(l) / c : null;
+  };
+  table("libTbl", [["Library", 0, 1], ["Holds / copy", 1], ["Ebook copies / holds", 1], ["Audio copies / holds", 1]],
+    DATA.libraries.slice().sort((a, b) => (libPerCopy(b) ?? -1) - (libPerCopy(a) ?? -1) || libHolds(b) - libHolds(a))
+      .map(l => [`${l.name} (${l.country})`, libPerCopy(l) == null ? "—" : libPerCopy(l).toFixed(1),
+                 pair(l.ebook_owned_copies, l.ebook_holds_count), pair(l.audiobook_owned_copies, l.audiobook_holds_count)]));
+
+  const fmtLabel = { ebook: "Ebook", audiobook: "Audiobook" };
+  if (DATA.library_purchases.length) {
+    table("purchaseTbl", [["Date"], ["Library", 0, 1], ["Format"], ["Copies", 1]],
+      DATA.library_purchases.map(p => [shortDate(p.date), `${p.name} (${p.country})`, fmtLabel[p.format] || p.format,
+                                       p.from ? `${p.from} → ${p.to}` : `first copy${p.to > 1 ? "s" : ""}: ${p.to}`]));
+  } else {
+    table("purchaseTbl", [["No purchases recorded yet"]], []);
+  }
 
   const lists = DATA.lists;
   if (lists.length) {
