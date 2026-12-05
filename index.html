@@ -201,7 +201,7 @@ footer li { margin-bottom: 4px; }
       <div class="card">
         <h2>Libraries (OverDrive / Libby)</h2>
         <p class="cap">Copies owned and holds, ebook and audiobook</p>
-        <div class="tbl-wrap"><table id="libTbl"></table></div>
+        <div class="tbl-wrap tall"><table id="libTbl"></table></div>
       </div>
     </div>
     <div class="grid2">
@@ -298,7 +298,8 @@ function rerender() { if (DATA) { renderMapTiles(); renderMapLayers(); renderTre
 function renderTiles(cur, prev) {
   const holds = (cur.library_us_holds || 0) + (cur.library_ca_holds || 0);
   const copies = (cur.library_us_copies || 0) + (cur.library_ca_copies || 0);
-  const prevHolds = prev ? (prev.library_us_holds || 0) + (prev.library_ca_holds || 0) : null;
+  // Like-for-like: compare only systems tracked on both days
+  const prevHolds = prev && cur.library_holds_change != null ? holds - cur.library_holds_change : null;
   const tiles = [
     { label: "Copies on Indigo shelves", value: fmt(cur.indigo_store_copies), key: "indigo_store_copies", dir: 0,
       detail: `at ${fmt(cur.indigo_stores_in_stock)} of ${fmt(cur.indigo_stores_named)} stores` },
@@ -570,6 +571,13 @@ function lineChart(container, { title, caption, dates, series, extra = null, inv
   hit.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
 }
 
+// Name the days the library sample grew, so a step in the line isn't read as demand
+function libraryCaption(h) {
+  const steps = h.map((r, i) => i && r.library_systems > h[i - 1].library_systems
+    ? `${h[i - 1].library_systems} → ${r.library_systems} systems on ${shortDate(r.date)}` : null).filter(Boolean);
+  return "Holds across tracked library systems" + (steps.length ? `; sample grew ${steps.join(", ")}` : "");
+}
+
 function renderTrends() {
   const h = DATA.history, dates = h.map(r => r.date), col = k => h.map(r => r[k]);
   document.getElementById("trendCap").textContent = h.length < 2
@@ -596,9 +604,10 @@ function renderTrends() {
       series: [{ name: "Want to read", color: "--s1", values: col("goodreads_want_to_read") }] },
     { title: "Goodreads ratings", caption: "Total ratings",
       series: [{ name: "Ratings", color: "--s1", values: col("goodreads_rating_count") }] },
-    { title: "Library holds", caption: "Holds across tracked library systems",
+    { title: "Library holds", caption: libraryCaption(h),
       series: [{ name: "US", color: "--s1", values: col("library_us_holds") },
-               { name: "Canada", color: "--s2", values: col("library_ca_holds") }] },
+               { name: "Canada", color: "--s2", values: col("library_ca_holds") }],
+      extra: i => h[i].library_systems == null ? null : `${h[i].library_systems} systems tracked` },
   ];
   const box = document.getElementById("trends");
   // Lay out every card before measuring any: an auto-fit grid stretches a lone card full-width.
