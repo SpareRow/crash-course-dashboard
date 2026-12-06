@@ -84,6 +84,8 @@ button.theme {
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
 section > h2.section { font-size: 17px; margin: 32px 0 4px; }
+.grid3.tight { margin-top: 0; }
+.chart .tip .note { color: var(--muted); font-size: 11px; margin-top: 2px; }
 
 /* Bar lists */
 .bars { display: grid; grid-template-columns: minmax(90px, max-content) 1fr; gap: 7px 12px; align-items: center; }
@@ -176,7 +178,12 @@ footer li { margin-bottom: 4px; }
   <section>
     <h2 class="section">Week by week</h2>
     <p class="cap">Sunday to Saturday, the same weeks BookScan reports. Each column adds up the day-to-day changes in that week.</p>
-    <div class="card"><div class="tbl-wrap"><table id="weekTbl"></table></div></div>
+    <div class="seg" role="group" aria-label="Weekly measure" id="weekMode">
+      <button type="button" data-mode="total" aria-pressed="true">Weekly total</button>
+      <button type="button" data-mode="avg" aria-pressed="false">Daily average</button>
+    </div>
+    <div class="grid3 tight" id="weekCharts"></div>
+    <div class="card" style="margin-top:16px"><div class="tbl-wrap"><table id="weekTbl"></table></div></div>
   </section>
 
   <section>
@@ -201,30 +208,37 @@ footer li { margin-bottom: 4px; }
     </div>
     <div class="grid2">
       <div class="card">
-        <h2>Libraries (OverDrive / Libby)</h2>
-        <p class="cap">Copies owned and holds, ebook and audiobook; most holds per copy first</p>
-        <div class="tbl-wrap tall"><table id="libTbl"></table></div>
+        <h2>US libraries (OverDrive / Libby)</h2>
+        <p class="cap" id="libCapUS"></p>
+        <div class="tbl-wrap tall"><table id="libTblUS"></table></div>
+        <p class="empty-note" id="libNoneUS"></p>
       </div>
+      <div class="card">
+        <h2>Canadian libraries (OverDrive / Libby)</h2>
+        <p class="cap" id="libCapCA"></p>
+        <div class="tbl-wrap tall"><table id="libTblCA"></table></div>
+        <p class="empty-note" id="libNoneCA"></p>
+      </div>
+    </div>
+    <div class="grid2">
       <div class="card">
         <h2>Library purchases</h2>
         <p class="cap">Days a system's copies rose above anything it held before</p>
         <div class="tbl-wrap tall"><table id="purchaseTbl"></table></div>
       </div>
-    </div>
-    <div class="grid2">
       <div class="card">
         <h2>Indigo stores</h2>
         <p class="cap">Copies on hand today, change since previous snapshot</p>
         <input class="search" id="storeSearch" type="search" placeholder="Filter by store, city or province" aria-label="Filter Indigo stores">
         <div class="tbl-wrap tall"><table id="storeTbl"></table></div>
       </div>
+    </div>
+    <div class="grid2">
       <div class="card">
         <h2>Bestseller lists</h2>
         <p class="cap">NYT via API; other lists entered by hand</p>
         <div class="tbl-wrap"><table id="listTbl"></table></div>
       </div>
-    </div>
-    <div class="grid2">
       <div class="card">
         <h2>Amazon</h2>
         <p class="cap">Best Sellers Rank (lower is better), from the last day Amazon didn't block collection</p>
@@ -241,7 +255,7 @@ footer li { margin-bottom: 4px; }
       <li><b>Indigo warehouse &amp; online</b> is stock at locations that aren't stores (distribution centres, online fulfilment, plus a few stores not yet identified). It leaves out one unidentified location that has shown exactly 2,000 copies every day and may be a placeholder.</li>
       <li><b>Barnes &amp; Noble</b> only shows whether a store has the book, not how many copies.</li>
       <li><b>B&amp;N sell-outs</b> count a store going from in stock to out between two daily snapshots, starting Nov 1. A store that sold out and restocked within a day isn't counted, and a store's last copy being returned looks the same as a sale.</li>
-      <li><b>Libraries</b>: 14 systems from Nov 1, 58 from Dec 5. Changes in holds compare only systems tracked on both days. A purchase is a system's copies rising above its previous high, so it misses a library replacing expired licences.</li>
+      <li><b>Libraries</b>: 14 systems from Nov 1, 58 from Dec 5. Changes in holds compare only systems tracked on both days. A purchase is a system's copies rising above its previous high, so it misses a library replacing expired licences. "Not carried" means the format isn't in that system's catalogue yet; every system is still checked daily, so a first purchase shows up.</li>
       <li>Collected once a day from public retailer pages. <span id="generated"></span></li>
     </ul>
   </footer>
@@ -308,7 +322,7 @@ function render() {
   renderSellouts();
   renderTables();
 }
-function rerender() { if (DATA) { renderMapTiles(); renderMapLayers(); renderTrends(); } }
+function rerender() { if (DATA) { renderMapTiles(); renderMapLayers(); renderTrends(); renderWeekCharts(); } }
 
 /* ── Stat tiles ───────────────────────────────────────────────── */
 function renderTiles(cur, prev) {
@@ -491,36 +505,148 @@ function renderStates() {
   }
 }
 /* ── Weekly summary ───────────────────────────────────────────── */
-function renderWeeks() {
+const signed = v => v == null ? "—" : v > 0 ? "+" + fmt(v) : v < 0 ? "−" + fmt(-v) : "0";
+let weekMode = "total";
+
+// Sunday-to-Saturday weeks; each metric summed from its day-to-day changes
+function weeklyData() {
   const h = DATA.history;
-  // Each metric as a per-day change; cumulative counts become the change since the previous day with data
+  // Cumulative counts become the change since the previous day with data
   const diff = k => { let last = null; return h.map(r => { const v = r[k] == null || last == null ? null : r[k] - last; if (r[k] != null) last = r[k]; return v; }); };
   const cols = [
-    ["Indigo copies out", h.map(r => r.indigo_shelf_drawdown)],
-    ["Indigo restocked", h.map(r => r.indigo_restocked)],
-    ["B&N sell-outs", h.map(r => r.bn_sold_out)],
-    ["B&N restocks", h.map(r => r.bn_restocked)],
-    ["New want to read", diff("goodreads_want_to_read")],
-    ["New ratings", diff("goodreads_rating_count")],
-    ["Library holds", h.map(r => r.library_holds_change)],
+    { name: "Indigo copies out", caption: "Copies that left Indigo store shelves", values: h.map(r => r.indigo_shelf_drawdown) },
+    { name: "Indigo restocked", caption: "Copies added to Indigo store shelves", values: h.map(r => r.indigo_restocked) },
+    { name: "B&N sell-outs", caption: "Stores going from in stock to out", values: h.map(r => r.bn_sold_out) },
+    { name: "B&N restocks", caption: "Stores going from out of stock to in", values: h.map(r => r.bn_restocked) },
+    { name: "New want to read", caption: "Goodreads readers shelving it", values: diff("goodreads_want_to_read") },
+    { name: "New ratings", caption: "Goodreads ratings added", values: diff("goodreads_rating_count") },
+    { name: "Library holds", caption: "Change in holds, same systems day to day", values: h.map(r => r.library_holds_change), signed: true },
   ];
+  const last = h[h.length - 1]?.date;
   const weeks = new Map();
   h.forEach((r, i) => {
     const d = new Date(r.date + "T12:00:00");
     const start = new Date(d.getTime() - d.getDay() * DAY).toISOString().slice(0, 10);
     const w = weeks.get(start) || { start, days: 0, sums: cols.map(() => null) };
     w.days += 1;
-    cols.forEach(([, v], j) => { if (v[i] != null) w.sums[j] = (w.sums[j] || 0) + v[i]; });
+    cols.forEach((c, j) => { if (c.values[i] != null) w.sums[j] = (w.sums[j] || 0) + c.values[i]; });
     weeks.set(start, w);
   });
-  const signed = v => v == null ? "—" : v > 0 ? "+" + fmt(v) : v < 0 ? "−" + fmt(-v) : "0";
-  const last = h[h.length - 1]?.date;
-  const rows = [...weeks.values()].reverse().map(w => {
-    const end = new Date(Date.parse(w.start + "T12:00:00") + 6 * DAY).toISOString().slice(0, 10);
-    const label = `${shortDate(w.start)} – ${shortDate(end)}` + (end > last ? " (to date)" : "");
-    return [label, fmt(w.days), ...w.sums.map((v, j) => j === cols.length - 1 ? signed(v) : fmt(v))];
+  const list = [...weeks.values()];
+  for (const w of list) {
+    w.end = new Date(Date.parse(w.start + "T12:00:00") + 6 * DAY).toISOString().slice(0, 10);
+    w.partial = w.end > last;
+    // Calendar days the week covers so far, so a missed snapshot doesn't inflate the average
+    w.span = w.partial ? Math.round((Date.parse(last) - Date.parse(w.start)) / DAY) + 1 : 7;
+    w.label = `${shortDate(w.start)} – ${shortDate(w.end)}`;
+  }
+  return { cols, weeks: list };
+}
+
+function renderWeeks() {
+  const { cols, weeks } = weeklyData();
+  const rows = weeks.slice().reverse().map(w =>
+    [w.label + (w.partial ? " (to date)" : ""), fmt(w.days), ...w.sums.map((v, j) => cols[j].signed ? signed(v) : fmt(v))]);
+  table("weekTbl", [["Week"], ["Days", 1], ...cols.map(c => [c.name, 1])], rows);
+
+  const seg = document.getElementById("weekMode");
+  if (!seg.dataset.bound) {
+    seg.dataset.bound = "1";
+    seg.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+      weekMode = b.dataset.mode;
+      seg.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      renderWeekCharts();
+    }));
+  }
+  renderWeekCharts();
+}
+
+function renderWeekCharts() {
+  const { cols, weeks } = weeklyData();
+  const box = document.getElementById("weekCharts");
+  const cards = cols.map(() => el("div", { class: "card" }));
+  box.replaceChildren(...cards);
+  cols.forEach((c, j) => columnChart(cards[j], {
+    title: c.name,
+    caption: c.caption + (weekMode === "avg" ? ", per day" : ", per week"),
+    weeks,
+    values: weeks.map(w => w.sums[j] == null ? null
+      : weekMode === "avg" ? Math.round(10 * w.sums[j] / w.span) / 10 : w.sums[j]),
+    totals: weeks.map(w => w.sums[j]),
+    signedFmt: c.signed,
+  }));
+}
+
+// One column per week from a shared zero baseline; the week in progress is drawn light
+function columnChart(container, { title, caption, weeks, values, totals, signedFmt }) {
+  container.append(el("h2", {}, title), el("p", { class: "cap" }, caption));
+  const wrap = el("div", { class: "chart" });
+  container.append(wrap);
+  const nums = values.filter(v => v != null);
+  if (!nums.length) { wrap.append(el("p", { class: "empty-note" }, "No data yet.")); return; }
+  const W = Math.max(260, wrap.clientWidth || container.clientWidth - 32), H = 170;
+  const m = { l: 40, r: 8, t: 18, b: 22 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+  let lo = Math.min(0, ...nums), hi = Math.max(0, ...nums);
+  if (hi === lo) hi = 1;
+  const ticks = niceTicks(lo, hi);
+  lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+  const y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+  const n = weeks.length, band = iw / n, bw = Math.min(24, band * 0.6);
+  const cx = i => m.l + band * (i + 0.5);
+  const valFmt = v => v == null ? "—" : signedFmt ? signed(v) : fmt(v);
+
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": `${title}, by week` });
+  for (const v of ticks) {
+    const yy = y(v);
+    svg.append(svgEl("line", { x1: m.l, x2: m.l + iw, y1: yy, y2: yy, stroke: css(v === 0 ? "--axis" : "--grid"), "stroke-width": 1 }));
+    const t = svgEl("text", { x: m.l - 8, y: yy + 4, "text-anchor": "end", fill: css("--muted"), "font-size": 11 });
+    t.textContent = compact(v); svg.append(t);
+  }
+  const s1 = css("--s1"), track = css("--s1-track"), ink = css("--ink"), muted = css("--muted");
+  const y0 = y(0);
+  // Label weeks by their Sunday; thin out labels when the bars get dense
+  const every = Math.ceil(n / Math.max(1, Math.floor(iw / 52)));
+  weeks.forEach((w, i) => {
+    if ((n - 1 - i) % every === 0) {
+      const t = svgEl("text", { x: cx(i), y: H - 4, "text-anchor": "middle", fill: muted, "font-size": 11 });
+      t.textContent = shortDate(w.start); svg.append(t);
+    }
+    const v = values[i];
+    if (v == null) return;
+    const top = Math.min(y(v), y0), h = Math.abs(y(v) - y0), x0 = cx(i) - bw / 2, r = Math.min(4, h);
+    // Rounded at the data end, square at the baseline
+    const d = v >= 0
+      ? `M${x0},${y0}V${top + r}Q${x0},${top} ${x0 + r},${top}H${x0 + bw - r}Q${x0 + bw},${top} ${x0 + bw},${top + r}V${y0}Z`
+      : `M${x0},${y0}V${y0 + h - r}Q${x0},${y0 + h} ${x0 + r},${y0 + h}H${x0 + bw - r}Q${x0 + bw},${y0 + h} ${x0 + bw},${y0 + h - r}V${y0}Z`;
+    if (h > 0) svg.append(svgEl("path", { d, fill: w.partial ? track : s1, stroke: w.partial ? s1 : "none", "stroke-width": w.partial ? 1 : 0, "stroke-dasharray": w.partial ? "3 2" : "" }));
+    // Value on the cap of the latest complete week and the week in progress
+    const lastFull = weeks.map(x => !x.partial).lastIndexOf(true);
+    if (i === lastFull || w.partial) {
+      const t = svgEl("text", { x: cx(i), y: v >= 0 ? top - 5 : y0 - 5, "text-anchor": "middle", fill: w.partial ? muted : ink, "font-size": 11, "font-weight": 600 });
+      t.textContent = valFmt(v); svg.append(t);
+    }
   });
-  table("weekTbl", [["Week"], ["Days", 1], ...cols.map(([name]) => [name, 1])], rows);
+  const tip = el("div", { class: "tip" });
+  weeks.forEach((w, i) => {
+    const hit = svgEl("rect", { x: cx(i) - band / 2, y: 0, width: band, height: H, fill: "transparent" });
+    hit.addEventListener("pointerenter", () => {
+      const total = totals[i];
+      tip.replaceChildren(
+        el("div", { class: "d" }, w.label + (w.partial ? " (in progress)" : "")),
+        el("div", { class: "r" }, el("i", { style: `background:${s1}` }), el("b", {}, valFmt(values[i])),
+          el("span", {}, weekMode === "avg" ? "per day" : "this week")),
+        el("div", { class: "note" }, weekMode === "avg"
+          ? `${valFmt(total)} over ${w.span} ${w.span === 1 ? "day" : "days"}`
+          : total == null ? "" : `${valFmt(Math.round(10 * total / w.span) / 10)} per day over ${w.span} ${w.span === 1 ? "day" : "days"}`),
+        ...(w.days < w.span ? [el("div", { class: "note" }, `${w.days} of ${w.span} daily snapshots`)] : []));
+      tip.style.display = "block";
+      const left = Math.min(Math.max(0, cx(i) / W * wrap.clientWidth + 10), wrap.clientWidth - tip.offsetWidth);
+      tip.style.left = left + "px"; tip.style.top = "4px";
+    });
+    hit.addEventListener("pointerleave", () => { tip.style.display = "none"; });
+    svg.append(hit);
+  });
+  wrap.append(svg, tip);
 }
 
 function renderSellouts() {
@@ -729,16 +855,27 @@ function renderTables() {
         top ? `#${fmt(top[0])} in ${top[1]}` : "—"];
     }));
 
-  const pair = (c, h) => `${fmt(c)} / ${fmt(h)}`;
+  // OverDrive search only returns titles a system has bought, so 0 copies means the
+  // format isn't in its catalogue, not that its copies are all checked out
+  const libCopies = l => (l.ebook_owned_copies || 0) + (l.audiobook_owned_copies || 0);
   const libHolds = l => (l.ebook_holds_count || 0) + (l.audiobook_holds_count || 0);
-  const libPerCopy = l => {
-    const c = (l.ebook_owned_copies || 0) + (l.audiobook_owned_copies || 0);
-    return c ? libHolds(l) / c : null;
-  };
-  table("libTbl", [["Library", 0, 1], ["Holds / copy", 1], ["Ebook copies / holds", 1], ["Audio copies / holds", 1]],
-    DATA.libraries.slice().sort((a, b) => (libPerCopy(b) ?? -1) - (libPerCopy(a) ?? -1) || libHolds(b) - libHolds(a))
-      .map(l => [`${l.name} (${l.country})`, libPerCopy(l) == null ? "—" : libPerCopy(l).toFixed(1),
-                 pair(l.ebook_owned_copies, l.ebook_holds_count), pair(l.audiobook_owned_copies, l.audiobook_holds_count)]));
+  const libPerCopy = l => libCopies(l) ? libHolds(l) / libCopies(l) : null;
+  const pair = (c, h) => c ? `${fmt(c)} / ${fmt(h)}` : el("span", { class: "muted" }, "not carried");
+  for (const country of ["US", "CA"]) {
+    const all = DATA.libraries.filter(l => l.country === country);
+    const carrying = all.filter(l => libCopies(l) > 0);
+    const none = all.filter(l => !libCopies(l)).map(l => l.name).sort();
+    const copies = carrying.reduce((s, l) => s + libCopies(l), 0), holds = carrying.reduce((s, l) => s + libHolds(l), 0);
+    document.getElementById("libCap" + country).textContent =
+      `${carrying.length} of ${all.length} systems carry it · ${fmt(copies)} copies · ${fmt(holds)} holds` +
+      (copies ? ` · ${(holds / copies).toFixed(1)} holds per copy` : "") + ". Most holds per copy first.";
+    table("libTbl" + country, [["Library", 0, 1], ["Holds / copy", 1], ["Ebook copies / holds", 1], ["Audio copies / holds", 1]],
+      carrying.sort((a, b) => libPerCopy(b) - libPerCopy(a) || libHolds(b) - libHolds(a))
+        .map(l => [l.name, libPerCopy(l).toFixed(1),
+                   pair(l.ebook_owned_copies, l.ebook_holds_count), pair(l.audiobook_owned_copies, l.audiobook_holds_count)]));
+    document.getElementById("libNone" + country).textContent = none.length
+      ? `Not carried in either format yet (${none.length}): ${none.join(", ")}.` : "";
+  }
 
   const fmtLabel = { ebook: "Ebook", audiobook: "Audiobook" };
   if (DATA.library_purchases.length) {
